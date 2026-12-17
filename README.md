@@ -319,7 +319,34 @@ Binding `0.0.0.0` *inside* the container is correct, the container boundary is
 what limits reach there, and compose controls what is actually published.
 
 CI builds the image on every pull request and verifies it serves, runs as
-non-root, and can execute the analysis code.
+non-root, keeps a session across both workers, and can execute the analysis
+code.
+
+## Hosting a Public Demo
+
+The dashboard has no accounts, so a copy anyone can open runs in **demo
+mode**, switched on by an environment variable. It is meant for showing the
+tool, with the built-in sample logs, rather than for analysing real logs.
+
+| Limit in demo mode | Why |
+|---|---|
+| Uploads up to 2 MB (50 MB otherwise) | One visitor cannot tie up a small server |
+| 10 analyses a minute per visitor address | Same, for repeated clicks or scripts |
+| Results deleted after an hour | Visitors' logs do not pile up on the server |
+| A notice on every page | Visitors know not to upload sensitive logs |
+
+Environment variables for a hosted instance (Render, for example, deploying
+the Dockerfile from this repository):
+
+| Variable | Value | Purpose |
+|---|---|---|
+| `SECULOG_DEMO` | `1` | Turns on the limits above |
+| `SECULOG_SECRET_KEY` | a long random value | Keeps sessions valid across restarts |
+| `WEB_CONCURRENCY` | `1` | One worker fits a 512 MB instance |
+| `SECULOG_PROXY_HOPS` | `1` | The host's proxy supplies the visitor address; leave unset with no proxy, or visitors could spoof it |
+| `PORT` | set by the host | The container listens on it, 5000 if unset |
+
+Each worker keeps its own rate-limit count, so the limit is per worker.
 
 ## Configuration
 

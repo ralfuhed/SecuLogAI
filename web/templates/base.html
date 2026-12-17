@@ -209,6 +209,16 @@
     </div>
   </nav>
 
+  {% if DEMO_MODE %}
+  <!-- ── Public demo notice ── -->
+  <div class="border-b border-ops-amber/25 bg-ops-amber/5">
+    <p class="max-w-7xl mx-auto px-6 py-2 font-mono text-xs text-ops-amber">
+      PUBLIC DEMO &nbsp;//&nbsp; Uploads up to {{ MAX_UPLOAD_MB }} MB. Results are deleted after an hour.
+      Don't upload logs that contain sensitive data. The demo buttons on the start page use built-in sample logs.
+    </p>
+  </div>
+  {% endif %}
+
   <!-- ── Main content ── -->
   <main class="max-w-7xl mx-auto px-6 py-8">
     {% block content %}{% endblock %}
