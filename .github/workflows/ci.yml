@@ -85,6 +85,32 @@ jobs:
           docker logs seculog
           exit 1
 
+      - name: Confirm a session works whichever worker answers
+        # The image runs two workers. Each used to make its own random session
+        # key, so about half the requests after an analysis lost its results.
+        run: |
+          docker run -d --name seculog -p 5000:5000 seculogai:ci
+          for _ in $(seq 1 30); do curl -fsS -o /dev/null http://localhost:5000/ && break; sleep 2; done
+          curl -fsS -c jar -b jar -o /dev/null -d sample=auth http://localhost:5000/use-sample
+          for i in $(seq 1 20); do
+            code=$(curl -s -b jar -o /dev/null -w '%{http_code}' http://localhost:5000/dashboard)
+            if [ "$code" != "200" ]; then
+              echo "request $i returned $code instead of the dashboard"
+              docker logs seculog
+              exit 1
+            fi
+          done
+          echo "20 of 20 dashboard requests kept the session"
+          docker rm -f seculog
+
+      - name: Confirm demo mode and a host-assigned port
+        run: |
+          docker run -d --name demo -p 8080:8080 -e PORT=8080 -e SECULOG_DEMO=1 seculogai:ci
+          for _ in $(seq 1 30); do curl -fsS -o page.html http://localhost:8080/ && break; sleep 2; done
+          grep -q "PUBLIC DEMO" page.html || { echo "demo notice missing"; docker logs demo; exit 1; }
+          echo "demo mode served on the assigned port"
+          docker rm -f demo
+
       - name: Confirm the CLI runs inside the image
         run: |
           docker run --rm --entrypoint python seculogai:ci \

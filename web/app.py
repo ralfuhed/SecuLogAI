@@ -17,8 +17,12 @@ import logging
 import secrets
 import uuid
 import sys
+import collections
+import threading
+import time
 from datetime import datetime
 from flask import Flask, Response, g, render_template, request, redirect, url_for, session, jsonify
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import secure_filename
 
 # Add parent directory to path so we can import the 'analyzer' package
@@ -34,7 +38,20 @@ from analyzer.report            import build_report, to_csv, to_json
 # Uploaded logs are attacker-controlled text by definition, this tool exists to
 # read hostile input. Everything below treats the upload path accordingly.
 ALLOWED_EXTENSIONS = {'.log', '.txt', '.csv', '.xml'}
-MAX_UPLOAD_BYTES   = 50 * 1024 * 1024
+
+# Public demo mode (SECULOG_DEMO=1), for a hosted instance anyone can open.
+# The dashboard has no accounts, so the limits are what stop one visitor from
+# tying up a small server or leaving their logs on it: small uploads, a few
+# analyses a minute per address, and results that expire after an hour.
+DEMO_MODE = os.environ.get('SECULOG_DEMO', '').lower() in ('1', 'true', 'yes')
+MAX_UPLOAD_BYTES   = (2 if DEMO_MODE else 50) * 1024 * 1024
+RESULT_TTL_SECONDS = 3600 if DEMO_MODE else None
+RATE_LIMIT         = 10          # analyses per address per window (demo mode only)
+RATE_WINDOW_SEC    = 60
+# Proxies in front of the app that append to X-Forwarded-For. 0 trusts none:
+# set it only to the number of proxies actually there (1 on Render), or any
+# visitor could send their own header and dodge the rate limit.
+PROXY_HOPS = int(os.environ.get('SECULOG_PROXY_HOPS', '0') or 0)
 
 logging.basicConfig(
     level=os.environ.get('SECULOG_LOG_LEVEL', 'INFO'),
@@ -45,12 +62,70 @@ logging.basicConfig(
 log = logging.getLogger('seculog')
 
 app = Flask(__name__)
+if PROXY_HOPS:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=PROXY_HOPS)
 
 # A fresh random key each start is the right default: it invalidates old session
 # cookies on restart, which is harmless here since a session only holds a
-# result id. Set SECULOG_SECRET_KEY to keep sessions across restarts.
+# result id. Set SECULOG_SECRET_KEY to keep sessions across restarts. The key is
+# made at import, so with several gunicorn workers each needs the same one:
+# the Dockerfile preloads the app before forking, or set the variable.
 app.secret_key = os.environ.get('SECULOG_SECRET_KEY') or secrets.token_hex(32)
 app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_BYTES
+app.jinja_env.globals.update(
+    DEMO_MODE=DEMO_MODE,
+    MAX_UPLOAD_MB=MAX_UPLOAD_BYTES // (1024 * 1024),
+)
+
+
+class _RateLimiter:
+    """
+    Sliding-window count of analyses per client address, in memory.
+    Per process: with several workers each keeps its own count, so the
+    effective limit is the limit times the worker count.
+    """
+
+    def __init__(self, limit: int, window: float, max_clients: int = 10_000):
+        self.limit, self.window, self.max_clients = limit, window, max_clients
+        self._hits: dict[str, collections.deque] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, client: str, now: float | None = None) -> bool:
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            if len(self._hits) >= self.max_clients:
+                # Forget clients idle for a whole window, so a stream of new
+                # addresses cannot grow this without bound.
+                self._hits = {c: q for c, q in self._hits.items()
+                              if q and now - q[-1] < self.window}
+            hits = self._hits.setdefault(client, collections.deque())
+            while hits and now - hits[0] >= self.window:
+                hits.popleft()
+            if len(hits) >= self.limit:
+                return False
+            hits.append(now)
+            return True
+
+
+_analysis_limiter = _RateLimiter(RATE_LIMIT, RATE_WINDOW_SEC)
+
+
+def _over_rate_limit() -> bool:
+    """True when demo mode is on and this client has used its analyses for now."""
+    if not DEMO_MODE:
+        return False
+    client = request.remote_addr or 'unknown'
+    if _analysis_limiter.allow(client):
+        return False
+    log.warning('Rate limit: %s exceeded %d analyses per %ds', client, RATE_LIMIT, RATE_WINDOW_SEC)
+    return True
+
+
+def _rate_limited_page():
+    return render_template(
+        'index.html',
+        error=f'This public demo allows {RATE_LIMIT} analyses a minute. Wait a minute and try again.',
+    ), 429
 
 # Every page renders text out of hostile logs. Escaping is the first line of
 # defence; this policy is the second, so a value that slips past escaping still
@@ -141,10 +216,39 @@ def _load_results(result_id: str) -> dict | None:
     if not result_id or not _RESULT_ID.fullmatch(result_id):
         return None
     path = os.path.join(RESULTS_FOLDER, f'{result_id}.json')
-    if not os.path.isfile(path):
+    if not os.path.isfile(path) or _expired(path):
         return None
     with open(path, 'r') as f:
         return json.load(f)
+
+
+def _expired(path: str, now: float | None = None) -> bool:
+    """True when results expire (demo mode) and this file is past its lifetime."""
+    if RESULT_TTL_SECONDS is None:
+        return False
+    now = time.time() if now is None else now
+    try:
+        return now - os.path.getmtime(path) > RESULT_TTL_SECONDS
+    except OSError:
+        return True
+
+
+def _purge_expired_results() -> int:
+    """Delete expired result files. Runs before each new analysis is saved."""
+    if RESULT_TTL_SECONDS is None:
+        return 0
+    removed = 0
+    for name in os.listdir(RESULTS_FOLDER):
+        path = os.path.join(RESULTS_FOLDER, name)
+        if name.endswith('.json') and _expired(path):
+            try:
+                os.remove(path)
+                removed += 1
+            except OSError:
+                pass   # another worker removed it first
+    if removed:
+        log.info('Removed %d expired result(s)', removed)
+    return removed
 
 
 # ── Analysis pipeline ─────────────────────────────────────────────────────────
@@ -270,6 +374,7 @@ def run_analysis(filepath: str, log_type_hint: str = 'auto', display_name: str =
             }
 
     # ── Build & save full result ───────────────────────────────────────────────
+    _purge_expired_results()
     result_id   = uuid.uuid4().hex[:12]
     result_file = os.path.join(RESULTS_FOLDER, f'{result_id}.json')
 
@@ -327,6 +432,8 @@ def analyze():
     file = request.files.get('logfile')
     if file is None or not file.filename:
         return redirect(url_for('index'))
+    if _over_rate_limit():
+        return _rate_limited_page()
 
     # secure_filename strips directory components, so an upload named
     # "../../web/app.py" lands as "web_app.py" inside UPLOAD_FOLDER instead of
@@ -357,7 +464,7 @@ def analyze():
     # that should not accumulate on disk.
     save_path = os.path.join(UPLOAD_FOLDER, f'{uuid.uuid4().hex}_{filename}')
     file.save(save_path)
-    log.info('Analysing upload %r', filename)
+    log.info('Analysing upload %r from %s', filename, request.remote_addr)
 
     try:
         results = run_analysis(save_path, request.form.get('log_type', 'auto'),
@@ -410,6 +517,8 @@ def _demo_log(path: str, generator_name: str) -> str:
 
 @app.route('/use-sample', methods=['POST'])
 def use_sample():
+    if _over_rate_limit():
+        return _rate_limited_page()
     sample_type = request.form.get('sample', 'auth')
     base_dir    = os.path.join(os.path.dirname(__file__), '..', 'data')
 
