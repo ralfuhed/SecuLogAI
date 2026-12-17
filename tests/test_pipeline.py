@@ -196,6 +196,63 @@ class TestDemoBadges:
         assert DEMO_BADGES[sample] == actual
 
 
+class TestDemoFiles:
+    """
+    The badge test above checks freshly generated logs. These check that the
+    files the demo buttons actually read are those logs: the generator gives the
+    same file whatever ran before it, the committed Windows export matches it,
+    and a generated log left over from an older generator gets rebuilt.
+    """
+
+    @staticmethod
+    def _read(path):
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+
+    def test_output_does_not_depend_on_what_ran_before(self, tmp_path):
+        import generate_sample_logs as g
+        g.gen_web_log(str(tmp_path / 'alone.log'))
+        g.gen_auth_log(str(tmp_path / 'auth.log'))
+        g.gen_windows_log(str(tmp_path / 'windows.xml'))
+        g.gen_web_log(str(tmp_path / 'after.log'))
+        assert self._read(tmp_path / 'alone.log') == self._read(tmp_path / 'after.log')
+
+    def test_committed_windows_export_matches_the_generator(self, tmp_path):
+        import generate_sample_logs as g
+        g.gen_windows_log(str(tmp_path / 'windows.xml'))
+        committed = os.path.join(REPO_ROOT, 'data', 'sample_security.xml')
+        # Text mode reads both CRLF and LF checkouts the same way.
+        assert self._read(committed) == self._read(tmp_path / 'windows.xml'), \
+            'data/sample_security.xml is stale: regenerate it with gen_windows_log'
+
+    def test_stale_log_is_rebuilt(self, tmp_path):
+        import generate_sample_logs as g
+        from web.app import _demo_log
+        path = tmp_path / 'sample_auth.log'
+        path.write_text('Jan 10 08:00:00 old copy from an older generator\n')
+        old = os.path.getmtime(g.__file__) - 3600
+        os.utime(path, (old, old))
+
+        _demo_log(str(path), 'gen_auth_log')
+
+        g.gen_auth_log(str(tmp_path / 'fresh.log'))
+        assert self._read(path) == self._read(tmp_path / 'fresh.log')
+        assert [p.name for p in tmp_path.iterdir() if p.suffix == '.tmp'] == []
+
+    def test_current_log_is_left_alone(self, tmp_path):
+        from web.app import _demo_log
+        path = tmp_path / 'sample_auth.log'
+        path.write_text('newer than the generator, keep me\n')
+        _demo_log(str(path), 'gen_auth_log')
+        assert path.read_text() == 'newer than the generator, keep me\n'
+
+    def test_missing_log_is_generated(self, tmp_path):
+        from web.app import _demo_log
+        path = tmp_path / 'sample_access.log'
+        _demo_log(str(path), 'gen_web_log')
+        assert path.stat().st_size > 0
+
+
 class TestCommandLineInterface:
     def test_analyze_command_runs_clean(self, generated_auth_log):
         result = subprocess.run(
