@@ -955,7 +955,7 @@
   <System>
     <Provider Name="Microsoft-Windows-Security-Auditing"/>
     <EventID>4624</EventID>
-    <TimeCreated SystemTime="2025-01-10T08:10:57.000000000Z"/>
+    <TimeCreated SystemTime="2025-01-10T08:03:24.000000000Z"/>
     <Computer>DC01.corp.local</Computer>
   </System>
   <EventData>
@@ -969,7 +969,7 @@
   <System>
     <Provider Name="Microsoft-Windows-Security-Auditing"/>
     <EventID>4624</EventID>
-    <TimeCreated SystemTime="2025-01-10T08:43:14.000000000Z"/>
+    <TimeCreated SystemTime="2025-01-10T08:13:59.000000000Z"/>
     <Computer>DC01.corp.local</Computer>
   </System>
   <EventData>
@@ -983,21 +983,7 @@
   <System>
     <Provider Name="Microsoft-Windows-Security-Auditing"/>
     <EventID>4624</EventID>
-    <TimeCreated SystemTime="2025-01-10T08:51:53.000000000Z"/>
-    <Computer>DC01.corp.local</Computer>
-  </System>
-  <EventData>
-    <Data Name="TargetUserName">tchen</Data>
-    <Data Name="IpAddress">10.0.5.47</Data>
-    <Data Name="LogonType">3</Data>
-    <Data Name="SubjectUserName">-</Data>
-  </EventData>
-</Event>
-<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
-  <System>
-    <Provider Name="Microsoft-Windows-Security-Auditing"/>
-    <EventID>4624</EventID>
-    <TimeCreated SystemTime="2025-01-10T08:54:16.000000000Z"/>
+    <TimeCreated SystemTime="2025-01-10T08:15:12.000000000Z"/>
     <Computer>DC01.corp.local</Computer>
   </System>
   <EventData>
@@ -1011,35 +997,7 @@
   <System>
     <Provider Name="Microsoft-Windows-Security-Auditing"/>
     <EventID>4624</EventID>
-    <TimeCreated SystemTime="2025-01-10T09:25:34.000000000Z"/>
-    <Computer>DC01.corp.local</Computer>
-  </System>
-  <EventData>
-    <Data Name="TargetUserName">tchen</Data>
-    <Data Name="IpAddress">10.0.5.47</Data>
-    <Data Name="LogonType">3</Data>
-    <Data Name="SubjectUserName">-</Data>
-  </EventData>
-</Event>
-<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
-  <System>
-    <Provider Name="Microsoft-Windows-Security-Auditing"/>
-    <EventID>4624</EventID>
-    <TimeCreated SystemTime="2025-01-10T09:28:43.000000000Z"/>
-    <Computer>DC01.corp.local</Computer>
-  </System>
-  <EventData>
-    <Data Name="TargetUserName">jsmith</Data>
-    <Data Name="IpAddress">10.0.5.21</Data>
-    <Data Name="LogonType">3</Data>
-    <Data Name="SubjectUserName">-</Data>
-  </EventData>
-</Event>
-<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
-  <System>
-    <Provider Name="Microsoft-Windows-Security-Auditing"/>
-    <EventID>4624</EventID>
-    <TimeCreated SystemTime="2025-01-10T09:32:04.000000000Z"/>
+    <TimeCreated SystemTime="2025-01-10T08:19:03.000000000Z"/>
     <Computer>DC01.corp.local</Computer>
   </System>
   <EventData>
@@ -1053,7 +1011,21 @@
   <System>
     <Provider Name="Microsoft-Windows-Security-Auditing"/>
     <EventID>4624</EventID>
-    <TimeCreated SystemTime="2025-01-10T09:34:34.000000000Z"/>
+    <TimeCreated SystemTime="2025-01-10T08:30:28.000000000Z"/>
+    <Computer>DC01.corp.local</Computer>
+  </System>
+  <EventData>
+    <Data Name="TargetUserName">agarcia</Data>
+    <Data Name="IpAddress">10.0.5.34</Data>
+    <Data Name="LogonType">3</Data>
+    <Data Name="SubjectUserName">-</Data>
+  </EventData>
+</Event>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Security-Auditing"/>
+    <EventID>4624</EventID>
+    <TimeCreated SystemTime="2025-01-10T08:37:33.000000000Z"/>
     <Computer>DC01.corp.local</Computer>
   </System>
   <EventData>
@@ -1067,7 +1039,7 @@
   <System>
     <Provider Name="Microsoft-Windows-Security-Auditing"/>
     <EventID>4624</EventID>
-    <TimeCreated SystemTime="2025-01-10T09:38:07.000000000Z"/>
+    <TimeCreated SystemTime="2025-01-10T09:14:27.000000000Z"/>
     <Computer>DC01.corp.local</Computer>
   </System>
   <EventData>
@@ -1081,12 +1053,12 @@
   <System>
     <Provider Name="Microsoft-Windows-Security-Auditing"/>
     <EventID>4624</EventID>
-    <TimeCreated SystemTime="2025-01-10T09:56:22.000000000Z"/>
+    <TimeCreated SystemTime="2025-01-10T09:32:23.000000000Z"/>
     <Computer>DC01.corp.local</Computer>
   </System>
   <EventData>
-    <Data Name="TargetUserName">agarcia</Data>
-    <Data Name="IpAddress">10.0.5.34</Data>
+    <Data Name="TargetUserName">tchen</Data>
+    <Data Name="IpAddress">10.0.5.47</Data>
     <Data Name="LogonType">3</Data>
     <Data Name="SubjectUserName">-</Data>
   </EventData>
@@ -1095,12 +1067,26 @@
   <System>
     <Provider Name="Microsoft-Windows-Security-Auditing"/>
     <EventID>4624</EventID>
-    <TimeCreated SystemTime="2025-01-10T09:57:19.000000000Z"/>
+    <TimeCreated SystemTime="2025-01-10T09:41:07.000000000Z"/>
     <Computer>DC01.corp.local</Computer>
   </System>
   <EventData>
-    <Data Name="TargetUserName">agarcia</Data>
-    <Data Name="IpAddress">10.0.5.34</Data>
+    <Data Name="TargetUserName">tchen</Data>
+    <Data Name="IpAddress">10.0.5.47</Data>
+    <Data Name="LogonType">3</Data>
+    <Data Name="SubjectUserName">-</Data>
+  </EventData>
+</Event>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Security-Auditing"/>
+    <EventID>4624</EventID>
+    <TimeCreated SystemTime="2025-01-10T09:41:14.000000000Z"/>
+    <Computer>DC01.corp.local</Computer>
+  </System>
+  <EventData>
+    <Data Name="TargetUserName">jsmith</Data>
+    <Data Name="IpAddress">10.0.5.21</Data>
     <Data Name="LogonType">3</Data>
     <Data Name="SubjectUserName">-</Data>
   </EventData>

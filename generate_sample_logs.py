@@ -15,7 +15,10 @@ import random
 import os
 from datetime import datetime, timedelta
 
-random.seed(42)                  # fixed seed = reproducible output
+# Each generator reseeds on entry, so a file's content never depends on what
+# was generated before it in the same process. The demo badges in web/app.py
+# and the tests assume a file is exactly what a fresh seed produces.
+SEED = 42
 os.makedirs('data', exist_ok=True)
 
 # ── Shared helpers ────────────────────────────────────────────────────────────
@@ -46,6 +49,7 @@ def gen_auth_log(path: str):
       - sudo / su activity: a non-sudoer trying root, a user guessing the
         root password, and routine admin use that must not alert
     """
+    random.seed(SEED)
     lines   = []
     base_ts = datetime(2025, 1, 10, 8, 0, 0)   # 8 AM on Jan 10 2025
     host    = 'webserver01'
@@ -121,6 +125,7 @@ def gen_web_log(path: str):
       - Directory traversal
       - Automated path scanner (many 404s)
     """
+    random.seed(SEED)
     lines   = []
     base_ts = datetime(2025, 1, 10, 8, 0, 0)
     agent   = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
@@ -258,6 +263,7 @@ def gen_windows_log(path: str):
       5. Admin rights are assigned to that account         (4672)
       6. A persistence account is created at 03:00         (4720)
     """
+    random.seed(SEED)
     entries = []
     dc = 'DC01.corp.local'
 
