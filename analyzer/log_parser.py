@@ -12,7 +12,7 @@ import re
 import csv
 import ipaddress
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import datetime, timedelta
 
 # ── Auth log patterns ────────────────────────────────────────────────────────
 # (?P<name>...) = named capture group, saves the matched text under that name.
@@ -24,19 +24,30 @@ from datetime import datetime
 # without it one long word made the search quadratic, roughly two hours for a
 # single 1 MB line. A match can only start at a word boundary anyway, since a
 # start mid-word always has an earlier start at that word's first character.
-_AUTH_PREFIX = r'\b(?P<month>\w+)\s+(?P<day>\d+)\s+(?P<time>\S+)\s+\S+\s+sshd\[\d+\]:\s+'
-_AUTH_FAILED = re.compile(
-    _AUTH_PREFIX +
-    r'Failed password for (?:invalid user )?(?P<user>\S+) from (?P<ip>[0-9a-fA-F:.]+) port \d+'
-)
+_AUTH_PREFIX = r'\b(?P<month>\w+)\s+(?P<day>\d+)\s+(?P<time>\S+)\s+\S+\s+sshd\[(?P<pid>\d+)\]:\s+'
 _AUTH_ACCEPTED = re.compile(
     _AUTH_PREFIX +
     r'Accepted (?:password|publickey) for (?P<user>\S+) from (?P<ip>[0-9a-fA-F:.]+) port \d+'
 )
-_AUTH_INVALID = re.compile(
-    _AUTH_PREFIX +
-    r'Invalid user (?P<user>\S+) from (?P<ip>[0-9a-fA-F:.]+)'
-)
+
+# A failed or invalid username is whatever the client sent, spaces included:
+# real attackers try names like " 0101", and \S+ skipped those lines, so they
+# went uncounted. These patterns stop before the name. The tails below are
+# then matched once, at the end of that head, so each line costs one linear
+# pass. The greedy .* takes the LAST " from <ip>", the one sshd appends, so a
+# name such as "x from 10.0.0.1" cannot pass off another address as the source.
+_AUTH_FAILED  = re.compile(_AUTH_PREFIX + r'Failed password for (?P<invalid>invalid user )?')
+_AUTH_INVALID = re.compile(_AUTH_PREFIX + r'Invalid user ')
+_FAILED_TAIL  = re.compile(r'(?P<user>.*) from (?P<ip>[0-9a-fA-F:.]+) port \d+')
+_INVALID_TAIL = re.compile(r'(?P<user>.*) from (?P<ip>[0-9a-fA-F:.]+)')
+
+# For an unknown account sshd logs "Invalid user X from IP" and then, from the
+# same process, "Failed password for invalid user X from IP" for the same
+# attempt. The second is folded into the first, or every such attempt counted
+# twice: 46 failures read as 53 in one burst of a real log. sshd gives up on a
+# login after LoginGraceTime (2 minutes by default); past this, the pid has
+# been reused and the lines are not one attempt.
+_SAME_ATTEMPT = timedelta(minutes=10)
 
 # ── Local privilege events (sudo, su) in the same auth log ───────────────────
 # These carry a user, not a network source, so their events use ip 'local'.
@@ -143,6 +154,7 @@ def parse_auth_log(filepath: str) -> list[dict]:
     """
     events = []
     su_failures_seen = set()
+    invalid_pending = {}   # (pid, user, ip) -> time of its "Invalid user" line
     with open(filepath, 'r', errors='ignore') as f:
         for line in f:
             line = line.strip()
@@ -150,11 +162,16 @@ def parse_auth_log(filepath: str) -> list[dict]:
                 continue
 
             m = _AUTH_FAILED.search(line)
-            if m:
+            tail = m and _FAILED_TAIL.match(line, m.end())
+            if tail:
+                ts =_parse_auth_ts(m.group('month'), m.group('day'), m.group('time'))
+                if m.group('invalid'):
+                    seen = invalid_pending.pop((m.group('pid'), tail.group('user'), tail.group('ip')), None)
+                    if seen is not None and timedelta(0) <= ts - seen <= _SAME_ATTEMPT:
+                        continue   # already counted as its invalid_user event
                 events.append({'type': 'auth', 'event': 'failed_login',
-                                'ip': m.group('ip'), 'user': m.group('user'),
-                                'timestamp': _parse_auth_ts(m.group('month'), m.group('day'), m.group('time')),
-                                'raw': line})
+                                'ip': tail.group('ip'), 'user': tail.group('user'),
+                                'timestamp': ts, 'raw': line})
                 continue
 
             m = _AUTH_ACCEPTED.search(line)
@@ -166,11 +183,13 @@ def parse_auth_log(filepath: str) -> list[dict]:
                 continue
 
             m = _AUTH_INVALID.search(line)
-            if m:
+            tail = m and _INVALID_TAIL.match(line, m.end())
+            if tail:
+                ts =_parse_auth_ts(m.group('month'), m.group('day'), m.group('time'))
+                invalid_pending[(m.group('pid'), tail.group('user'), tail.group('ip'))] = ts
                 events.append({'type': 'auth', 'event': 'invalid_user',
-                                'ip': m.group('ip'), 'user': m.group('user'),
-                                'timestamp': _parse_auth_ts(m.group('month'), m.group('day'), m.group('time')),
-                                'raw': line})
+                                'ip': tail.group('ip'), 'user': tail.group('user'),
+                                'timestamp': ts, 'raw': line})
                 continue
 
             event = _parse_local_privilege(line)
