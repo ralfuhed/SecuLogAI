@@ -202,6 +202,73 @@ class TestIPv6Sources:
         assert any(t['ip'] == '2001:db8::99' for t in threats)
 
 
+class TestSshAttemptCounting:
+    """
+    Found on a real log (Loghub OpenSSH_2k). sshd writes two lines for one
+    attempt on an unknown account, and both were counted, so failure counts
+    and burst sizes were inflated. Names with spaces were skipped outright.
+    """
+
+    @staticmethod
+    def _parse(tmp_path, *lines):
+        log = tmp_path / 'auth.log'
+        log.write_text(''.join(f'Dec 10 {l}\n' for l in lines))
+        return parse_auth_log(str(log))
+
+    def test_invalid_user_and_its_failed_password_are_one_attempt(self, tmp_path):
+        events = self._parse(tmp_path,
+            '07:56:14 h sshd[24334]: Invalid user support from 103.207.39.165',
+            '07:56:15 h sshd[24334]: Failed password for invalid user support from 103.207.39.165 port 58158 ssh2')
+        assert [e['event'] for e in events] == ['invalid_user']
+
+    def test_further_guesses_in_the_same_session_still_count(self, tmp_path):
+        events = self._parse(tmp_path,
+            '08:00:00 h sshd[5]: Invalid user oracle from 198.51.100.9',
+            '08:00:02 h sshd[5]: Failed password for invalid user oracle from 198.51.100.9 port 4000 ssh2',
+            '08:00:04 h sshd[5]: Failed password for invalid user oracle from 198.51.100.9 port 4000 ssh2',
+            '08:00:06 h sshd[5]: Failed password for invalid user oracle from 198.51.100.9 port 4000 ssh2')
+        assert [e['event'] for e in events] == ['invalid_user', 'failed_login', 'failed_login']
+
+    @pytest.mark.parametrize('second', [
+        pytest.param('08:00:02 h sshd[6]: Failed password for invalid user oracle from 198.51.100.9 port 1 ssh2',
+                     id='another session'),
+        pytest.param('08:00:02 h sshd[5]: Failed password for invalid user admin from 198.51.100.9 port 1 ssh2',
+                     id='another name'),
+        pytest.param('08:00:02 h sshd[5]: Failed password for invalid user oracle from 198.51.100.7 port 1 ssh2',
+                     id='another address'),
+        pytest.param('09:00:00 h sshd[5]: Failed password for invalid user oracle from 198.51.100.9 port 1 ssh2',
+                     id='pid reused an hour later'),
+    ])
+    def test_unrelated_lines_are_not_folded(self, tmp_path, second):
+        events = self._parse(tmp_path, '08:00:00 h sshd[5]: Invalid user oracle from 198.51.100.9', second)
+        assert [e['event'] for e in events] == ['invalid_user', 'failed_login']
+
+    def test_attempt_without_a_password_still_counts(self, tmp_path):
+        events = self._parse(tmp_path,
+            '08:00:00 h sshd[5]: Invalid user oracle from 198.51.100.9',
+            '08:00:01 h sshd[5]: Connection closed by 198.51.100.9 [preauth]')
+        assert [e['event'] for e in events] == ['invalid_user']
+
+    @pytest.mark.parametrize('name', [' 0101', '', 'john smith', 'a\tb'])
+    def test_names_with_spaces_are_counted(self, tmp_path, name):
+        events = self._parse(tmp_path,
+            f'08:24:32 h sshd[9]: Invalid user {name} from 5.188.10.180',
+            f'08:24:35 h sshd[9]: Failed password for invalid user {name} from 5.188.10.180 port 36279 ssh2',
+            f'08:24:39 h sshd[9]: Failed password for invalid user {name} from 5.188.10.180 port 36279 ssh2')
+        assert [(e['event'], e['user'], e['ip']) for e in events] == [
+            ('invalid_user', name, '5.188.10.180'), ('failed_login', name, '5.188.10.180')]
+
+    @pytest.mark.parametrize('line', [
+        '08:00:00 h sshd[5]: Invalid user x from 10.0.0.1 from 198.51.100.9 port 22',
+        '08:00:00 h sshd[5]: Failed password for invalid user x from 10.0.0.1 port 1 from 198.51.100.9 port 22 ssh2',
+        '08:00:00 h sshd[5]: Failed password for x from 10.0.0.1 port 1 from 198.51.100.9 port 22 ssh2',
+    ])
+    def test_a_name_cannot_pass_off_another_address(self, tmp_path, line):
+        """sshd appends the real source last; an address inside the name is ignored."""
+        (event,) = self._parse(tmp_path, line)
+        assert event['ip'] == '198.51.100.9'
+
+
 class TestHostileLineShapes:
     """
     Every line is attacker-influenced, so parsing must stay linear in line
@@ -240,6 +307,23 @@ class TestHostileLineShapes:
     def test_auth_parse_is_linear(self, tmp_path):
         log = tmp_path / 'hostile_auth.log'
         log.write_text('a' * self.SIZE + '\n')
+        self._parses_within('parse_auth_log', log)
+
+    SSHD = 'Jan 10 08:00:00 h sshd[7]: '
+
+    @pytest.mark.parametrize('line', [
+        # The username takes any text, so the tail backtracks from the end of
+        # the line looking for the last " from <ip>".
+        pytest.param(SSHD + 'Failed password for ' + ' from 1' * (SIZE // 7), id='failed: from repeated'),
+        pytest.param(SSHD + 'Invalid user ' + ' from ' * (SIZE // 6), id='invalid: from repeated'),
+        pytest.param(SSHD + 'Failed password for x from ' + '1' * SIZE, id='failed: long address run'),
+        # The head repeated: search() must not rerun the tail at every copy.
+        # One pattern with the .* inside took about 30s on this; now ~1ms.
+        pytest.param((SSHD + 'Failed password for ') * (3 * SIZE // 47), id='failed head repeated'),
+    ])
+    def test_ssh_username_tail_is_linear(self, tmp_path, line):
+        log = tmp_path / 'hostile_tail.log'
+        log.write_text(line + '\n')
         self._parses_within('parse_auth_log', log)
 
     def test_payload_after_a_fake_protocol_is_not_hidden(self, tmp_path):
