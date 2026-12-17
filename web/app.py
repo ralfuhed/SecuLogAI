@@ -385,6 +385,29 @@ def upload_too_large(_e):
     ), 413
 
 
+def _demo_log(path: str, generator_name: str) -> str:
+    """
+    Return the generated demo log at path, rebuilding it when it is missing or
+    older than generate_sample_logs.py. The file is git-ignored, so without the
+    age check a copy made before a generator change outlives it and the demo
+    stops matching its card (DEMO_BADGES).
+    """
+    import generate_sample_logs
+    generator = getattr(generate_sample_logs, generator_name)
+    if (not os.path.isfile(path)
+            or os.path.getmtime(path) < os.path.getmtime(generate_sample_logs.__file__)):
+        # Write aside and swap in, so a request analysing the old copy at the
+        # same moment never reads a half-written file.
+        tmp = f'{path}.{uuid.uuid4().hex}.tmp'
+        try:
+            generator(tmp)
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    return path
+
+
 @app.route('/use-sample', methods=['POST'])
 def use_sample():
     sample_type = request.form.get('sample', 'auth')
@@ -395,20 +418,16 @@ def use_sample():
         if not os.path.isfile(path):
             return render_template('index.html', error='ssh_anomaly_dataset.csv not found in data/.')
     elif sample_type == 'auth':
-        path = os.path.join(base_dir, 'sample_auth.log')
-        if not os.path.isfile(path):
-            import generate_sample_logs
-            generate_sample_logs.gen_auth_log(path)
+        path = _demo_log(os.path.join(base_dir, 'sample_auth.log'), 'gen_auth_log')
     elif sample_type == 'windows':
+        # Committed to the repo, so a pull keeps it current; a test checks it
+        # still matches the generator.
         path = os.path.join(base_dir, 'sample_security.xml')
         if not os.path.isfile(path):
             import generate_sample_logs
             generate_sample_logs.gen_windows_log(path)
     else:
-        path = os.path.join(base_dir, 'sample_access.log')
-        if not os.path.isfile(path):
-            import generate_sample_logs
-            generate_sample_logs.gen_web_log(path)
+        path = _demo_log(os.path.join(base_dir, 'sample_access.log'), 'gen_web_log')
 
     results = run_analysis(path, sample_type)
     if 'error' in results:
